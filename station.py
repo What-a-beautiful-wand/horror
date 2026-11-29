@@ -79,10 +79,9 @@ class Station:
 
     def advance(self, dt):
         self.seconds += dt
+        change = 0.5 * dt
 
         if self.generator_on:
-            while self.oxygen <= 100.0:
-                self.oxygen = self.oxygen + 0.5 * dt
-
+            self.oxygen = min(100.0, self.oxygen + change)
         else:
-            self.oxygen = self.oxygen - 0.5 * dt
+            self.oxygen = max(0.0, self.oxygen - change)
