@@ -87,7 +87,6 @@ class MineTerminal(App):
         if self.last_tick is None:
             count = int((monotonic() - self.boot_started) * 25)
             frame.put(0, 0, self.BOOT_TEXT[:count] + "_")
-            frame.put(0, frame.h-4, "[ENTER] Begin shift")
         else:
             self.draw_terminal(frame=frame)
 
