@@ -1,0 +1,2 @@
+textual
+Pillow>=9.1

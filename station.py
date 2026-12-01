@@ -37,7 +37,7 @@ PASSAGES = {
 @dataclass
 class Monster:
     room_id: str = "01"
-    taeget_room_id: str = "01"
+    target_room_id: str = "01"
 
 
 @dataclass
@@ -76,6 +76,20 @@ class Station:
     def toggle_generator(self):
         self.generator_on = not self.generator_on
         self.rooms["05"].noise = self.generator_on
+
+    def completed_tasks(self):
+        return sum(1 for task in self.tasks.values() if task.is_done)
+
+    def all_tasks_done(self):
+        return all(task.is_done for task in self.tasks.values())
+
+    def complete_task(self, task_id):
+        if task_id not in self.tasks:
+            raise ValueError(f"Нет такой задачи: {task_id}")
+        self.tasks[task_id].done()
+
+    def list_tasks(self):
+        return [(task_id, task.description, task.is_done) for task_id, task in self.tasks.items()]
 
     def advance(self, dt):
         self.seconds += dt

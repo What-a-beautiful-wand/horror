@@ -1,7 +1,9 @@
+from pathlib import Path
+from textwrap import wrap
 from time import monotonic
 
 from textual.app import App
-from textual.widgets import Static
+from textual.widgets import Static, Input
 
 from station import Station
 
@@ -40,17 +42,51 @@ class Canvas:
 
 
 class MineTerminal(App):
-    CSS = "Static { width: 100%; height: 100%; background: black; color: lime; }"
-    BINDINGS = [("q", "quit", "Quit")]
-    BOOT_TEXT = "MINE OS 4.1 ... DISPATCH LINK OK\nLOGIN: ************\nPASSWORD: *******\n"
-    TABS = ("DESK", "POWER", "ROOMS")
+    CSS = """
+    Screen {
+        layers: frame controls;
+        background: black;
+    }
+
+    #terminal-view {
+        layer: frame;
+        width: 100%;
+        height: 100%;
+        background: black;
+        color: lime;
+    }
+
+    #command-line {
+        layer: controls;
+        display: none;
+        height: 1;
+        border: none;
+        padding: 0;
+        background: black;
+        color: lime;
+    }
+    """
+
+    BOOT_TEXT = "MINE OS 4.1 ... DISPATCH LINK OK\nLOGIN: ************\nPASSWORD: *******\nTO START PRESS ENTER"
+    TABS = ("TERMINAL", "ROOMS")
+    CONTENT_ROW = 4  # Первая строка внутри рамки. Строки считаются с нуля.
     
     def compose(self):
-        yield Static(markup=False)
+        yield Static(id="terminal-view", markup=False)
+        yield Input(placeholder="> Enter command", id="command-line", select_on_focus=False)
 
     def on_mount(self): # Функция начала
         self.station = Station() # Создаём саму станцию
-        self.terminal_view = self.query_one(Static)
+        camera_dir = Path(__file__).with_name("cameras")
+        self.cameras = {}
+        for room_id in self.station.rooms:
+            # Варианты идут от панорамы до миниатюры, между ними пустая строка.
+            art = (camera_dir / f"{room_id}.txt").read_text(encoding="ascii")
+            self.cameras[room_id] = [part.splitlines() for part in art.split("\n\n")]
+        self.camera_room = next(iter(self.station.rooms))
+        self.terminal_view = self.query_one("#terminal-view", Static)
+        self.command_line = self.query_one("#command-line", Input)
+        self.command_reply = "Type help for commands."
         self.boot_started = monotonic()
         self.last_tick = None  # Смена начнётся по Enter.
         self.active_tab = 0 # Активное окно 0 - рабочий стол
@@ -58,21 +94,17 @@ class MineTerminal(App):
         self.draw_frame()
 
     def on_key(self, event):
-        key = event.key
-
-        if self.last_tick is None:
-            if key == "enter":
-                self.last_tick = monotonic()
-        elif key in ("1", "2", "3"):
-            self.active_tab = int(key) - 1
-        elif key == "tab":
+        if self.last_tick is None and event.key == "enter":
+            self.last_tick = monotonic()
+        elif self.last_tick is not None and event.key == "tab":
             self.active_tab = (self.active_tab + 1) % len(self.TABS)
-        elif key == "escape":
-            self.active_tab = 0
-        elif key == "g":
-            self.station.toggle_generator()
+        else:
+            return
 
+        event.prevent_default()
+        event.stop()
         self.draw_frame()
+
 
     def tick(self):
         now = monotonic() # Текущее время
@@ -81,44 +113,138 @@ class MineTerminal(App):
             self.last_tick = now
         self.draw_frame()
 
+
+    def on_input_submitted(self, event: Input.Submitted):
+        command = event.value.strip().lower()
+        event.input.value = ""
+
+        if not command:
+            return
+        if command == "quit":
+            self.exit()
+            return
+
+        words = command.split()
+        if command == "help":
+            self.command_reply = "Commands: help, status, tasks, cam 01-06, cam off, quit"
+        elif command == "status":
+            state = "ON" if self.station.generator_on else "OFF"
+            self.command_reply = f"GENERATOR: {state}, OXYGEN: {self.station.oxygen_level:.1f}%, TASK COMPLETE: {self.station.task_complete:.1f}%"
+        elif command == "tasks":
+            tasks = self.station.list_tasks()
+            if tasks:
+                self.command_reply = "Tasks:\n" + "\n".join(f"{task_id}: {desc} [{'X' if done else ' '}]"
+                                                            for task_id, desc, done in tasks)
+            else:
+                self.command_reply = "No tasks available."
+        elif words[0] == "cam":
+            if words[1:] == ["off"]:
+                self.camera_room = None
+                self.command_reply = "Camera feed closed."
+            elif len(words) == 2 and words[1].zfill(2) in self.cameras:
+                self.camera_room = words[1].zfill(2)
+                self.command_reply = f"CAM {self.camera_room} selected. Tab: ROOMS"
+            else:
+                self.command_reply = "Usage: cam 01-06 | cam off"
+        else:
+            self.command_reply = f"Unknown command: {command}"
+
+        self.draw_frame()
+
+
     def draw_frame(self):
         frame = Canvas(*self.size)
+        fits = frame.w >= 60 and frame.h >= 20
+        show_input = self.last_tick is not None and self.TABS[self.active_tab] == "TERMINAL"
+        input_row = self.CONTENT_ROW + 1 if fits else int(frame.h > 1)
+        if show_input and self.command_line.styles.margin.top != input_row:
+            inset = 2 if fits else 0
+            self.command_line.styles.margin = (input_row, inset, 0, inset)
+        if self.command_line.display != show_input:
+            self.command_line.display = show_input
+            if show_input:
+                self.command_line.focus()
 
         if self.last_tick is None:
             count = int((monotonic() - self.boot_started) * 25)
-            frame.put(0, 0, self.BOOT_TEXT[:count] + "_")
+            frame.sprite(0, 0, (self.BOOT_TEXT[:count] + "_").splitlines())
+        elif not fits and self.TABS[self.active_tab] == "ROOMS":
+            self.draw_camera(frame, 0, 0, frame.w, frame.h)
+        elif not fits:
+            if frame.h > 1:
+                self.draw_reply(frame, 0, 0, frame.w, frame.h)
         else:
             self.draw_terminal(frame=frame)
 
         self.terminal_view.update("\n".join(frame.rows()))
 
     def draw_terminal(self, frame: Canvas):
-        if frame.w < 60 or frame.h < 20:
-            print("Terminal lox")
-            return
-
         # Сверху 
         seconds = int(self.station.seconds)
-        frame.put(0, 0, f"MINE OS   {seconds //60:02}:{seconds % 60:02}    "
-                        f"Oxygen: {self.station.oxygen:.1f}%")
+        frame.put(0, 0, f"MINE OS   {seconds //60:02}:{seconds % 60:02}")
 
         tabs = []
         for index, name in enumerate(self.TABS):
-            label = f"{index + 1} {name}"
+            label = f"{name}"
             tabs.append(f"[{label}]" if index == self.active_tab else label)
         frame.put(0, 2, "   ".join(tabs))
 
+        # Это рамка, которая отделяет верхнюю часть от нижней
         frame.box(0, 3, frame.w, frame.h - 3)
         tab = self.TABS[self.active_tab]
 
-        if tab == "DESK":
-            lines = ["DISPATCH WORKSTATION", "",
-                    "[2] Power console", "[3] Room directory"]
-        elif tab == "POWER":
-            state = "ON" if self.station.generator_on else "OFF"
-            lines = [f"GENERATOR: {state}", "[G] Toggle generator"]
-        else:
-            lines = [f"{key}  {room.name}"
-                    for key, room in self.station.rooms.items()]
+        # Сами окна
+        if tab == "TERMINAL":
+            self.draw_reply(frame, 2, self.CONTENT_ROW, frame.w - 4, frame.h - 1)
+        elif tab == "ROOMS":
+            self.draw_camera(frame, 2, self.CONTENT_ROW, frame.w - 4,
+                             frame.h - self.CONTENT_ROW - 1)
+        else: raise ValueError(f"Unknown tab: {tab}")
 
-        frame.sprite(2, 4, lines)
+    def draw_reply(self, frame, x, y, width, bottom):
+        if width < 1:
+            return
+        input_row = y + 1
+        for line in self.command_reply.splitlines():
+            for part in wrap(line, width) or [""]:
+                if y == input_row:
+                    y += 1
+                if y >= bottom:
+                    return
+                frame.put(x, y, part)
+                y += 1
+
+    def draw_camera(self, frame, x, y, width, height):
+        if width < 1 or height < 1:
+            return
+        if self.camera_room is None:
+            frame.put(x, y, "Camera offline."[:width])
+            return
+
+        show_title = height > 1
+        if show_title:
+            height -= 1
+        variants = self.cameras[self.camera_room]
+        lines = next((art for art in variants
+                      if len(art) <= height and max(map(len, art)) <= width), variants[-1])
+
+        art_width = max(map(len, lines))
+        art_height = len(lines)
+        if show_title:
+            name = self.station.rooms[self.camera_room].name
+            title = f"{self.camera_room} {name}"
+            frame.put(x, y, title[:width])
+            y += 1
+
+        if art_width > width or art_height > height:
+            scale = min(width / art_width, height / art_height)
+            scaled_width = max(1, round(art_width * scale))
+            scaled_height = max(1, round(art_height * scale))
+            columns = [int((i + 0.5) * art_width / scaled_width) for i in range(scaled_width)]
+            scaled = []
+            for i in range(scaled_height):
+                row = lines[int((i + 0.5) * art_height / scaled_height)].ljust(art_width)
+                scaled.append("".join(row[column] for column in columns))
+            lines, art_width, art_height = scaled, scaled_width, scaled_height
+
+        frame.sprite(x + (width - art_width) // 2, y + (height - art_height) // 2, lines)
