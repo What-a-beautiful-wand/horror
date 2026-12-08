@@ -129,7 +129,7 @@ class MineTerminal(App):
             self.command_reply = "Commands: help, status, tasks, cam 01-06, cam off, quit"
         elif command == "status":
             state = "ON" if self.station.generator_on else "OFF"
-            self.command_reply = f"GENERATOR: {state}, OXYGEN: {self.station.oxygen_level:.1f}%, TASK COMPLETE: {self.station.task_complete:.1f}%"
+            self.command_reply = f"GENERATOR: {state}, OXYGEN: {self.station.oxygen_level:.1f}%, TASK COMPLETE: {self.station.completed_tasks}"
         elif command == "tasks":
             tasks = self.station.list_tasks()
             if tasks:
@@ -146,6 +146,14 @@ class MineTerminal(App):
                 self.command_reply = f"CAM {self.camera_room} selected. Tab: ROOMS"
             else:
                 self.command_reply = "Usage: cam 01-06 | cam off"
+        elif words[0] == "generator":
+            words = words[1::]
+            for word in words:
+                if word in "onoff":
+                    self.station.toggle_generator()
+                    self.command_reply = f"GENERATOR: {"ON" if self.station.generator_on else "OFF"}"
+                if word == "time":
+                    self.command_reply = f"TIME LEFT: {self.station.time_live():.2f}"
         else:
             self.command_reply = f"Unknown command: {command}"
 
@@ -198,7 +206,7 @@ class MineTerminal(App):
             self.draw_reply(frame, 2, self.CONTENT_ROW, frame.w - 4, frame.h - 1)
         elif tab == "ROOMS":
             self.draw_camera(frame, 2, self.CONTENT_ROW, frame.w - 4,
-                             frame.h - self.CONTENT_ROW - 1)
+                            frame.h - self.CONTENT_ROW - 1)
         else: raise ValueError(f"Unknown tab: {tab}")
 
     def draw_reply(self, frame, x, y, width, bottom):
@@ -226,7 +234,7 @@ class MineTerminal(App):
             height -= 1
         variants = self.cameras[self.camera_room]
         lines = next((art for art in variants
-                      if len(art) <= height and max(map(len, art)) <= width), variants[-1])
+                    if len(art) <= height and max(map(len, art)) <= width), variants[-1])
 
         art_width = max(map(len, lines))
         art_height = len(lines)

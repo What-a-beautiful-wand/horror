@@ -68,7 +68,10 @@ class Station:
     monster: Monster = field(default_factory=Monster)
     seconds: float = 0.0
     escape: bool = False
+
     oxygen: float = 100.0
+    ox_change: float = 0.5
+    
     generator_on: bool = False
     tasks: dict = field(default_factory=make_tasks)
 
@@ -77,6 +80,11 @@ class Station:
         self.generator_on = not self.generator_on
         self.rooms["05"].noise = self.generator_on
 
+    @property
+    def oxygen_level(self):
+        return self.oxygen
+
+    @property
     def completed_tasks(self):
         return sum(1 for task in self.tasks.values() if task.is_done)
 
@@ -91,9 +99,12 @@ class Station:
     def list_tasks(self):
         return [(task_id, task.description, task.is_done) for task_id, task in self.tasks.items()]
 
+    def time_live(self):
+        return self.oxygen / self.ox_change
+
     def advance(self, dt):
         self.seconds += dt
-        change = 0.5 * dt
+        change = self.ox_change * dt
 
         if self.generator_on:
             self.oxygen = min(100.0, self.oxygen + change)
